@@ -10,8 +10,8 @@
  * Настройка — меню «Бот → Подключить» в таблице.
  */
 
-const MODEL = 'anthropic/claude-opus-5.5'; // модель Claude через OpenRouter
-const MODEL_FALLBACK = 'anthropic/claude-sonnet-5.5'; // запасная, если основная недоступна
+const MODEL = 'anthropic/claude-sonnet-5.5'; // модель Claude через OpenRouter: для разбора переписки достаточно Sonnet
+const MODEL_FALLBACK = 'anthropic/claude-opus-5.5'; // запасная, если основная недоступна
 const POLL_MINUTES = 5;        // как часто забирать сообщения из Telegram
 const PROCESS_EVERY_HOURS = 4; // как часто разбирать их через Claude (1, 2, 4, 6, 8 или 12)
 const DIGEST_HOUR = 9;         // утренняя сводка, час по часовому поясу проекта
