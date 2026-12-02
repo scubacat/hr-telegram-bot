@@ -10,8 +10,7 @@
  * Настройка — меню «Бот → Подключить» в таблице.
  */
 
-const MODEL = 'anthropic/claude-sonnet-5.5'; // модель Claude через OpenRouter: для разбора переписки достаточно Sonnet
-const MODEL_FALLBACK = 'anthropic/claude-opus-5.5'; // запасная, если основная недоступна
+const MODEL = 'claude-sonnet-5-5'; // для разбора переписки достаточно Sonnet
 const POLL_MINUTES = 5;        // как часто забирать сообщения из Telegram
 const PROCESS_EVERY_HOURS = 4; // как часто разбирать их через Claude (1, 2, 4, 6, 8 или 12)
 const DIGEST_HOUR = 9;         // утренняя сводка, час по часовому поясу проекта
@@ -64,12 +63,12 @@ function setup() {
   if (!me.ok) { ui.alert('Telegram не принял токен: ' + (me.description || 'неизвестная ошибка')); return; }
 
   const ak = ui.prompt('Подключение — шаг 2 из 2',
-    'Вставьте ключ OpenRouter (начинается с sk-or-).', ui.ButtonSet.OK_CANCEL);
+    'Вставьте ключ Claude API (начинается с sk-ant-).', ui.ButtonSet.OK_CANCEL);
   if (ak.getSelectedButton() !== ui.Button.OK) return;
   const apiKey = ak.getResponseText().trim();
-  if (!/^sk-or-/.test(apiKey)) { ui.alert('Это не похоже на ключ OpenRouter: он начинается с sk-or-.'); return; }
+  if (!/^sk-ant-/.test(apiKey)) { ui.alert('Это не похоже на ключ Claude API: он начинается с sk-ant-.'); return; }
 
-  props.setProperties({ TELEGRAM_TOKEN: token, OPENROUTER_API_KEY: apiKey, BOT_USERNAME: me.result.username });
+  props.setProperties({ TELEGRAM_TOKEN: token, ANTHROPIC_API_KEY: apiKey, BOT_USERNAME: me.result.username });
   tgCall_('deleteWebhook', { drop_pending_updates: false });
   ensureSheets_();
 
@@ -502,7 +501,7 @@ function process() {
   if (!lock.tryLock(60000)) return;
   try {
     const props = PropertiesService.getScriptProperties();
-    if (!props.getProperty('OPENROUTER_API_KEY')) return;
+    if (!props.getProperty('ANTHROPIC_API_KEY')) return;
     const ss = SpreadsheetApp.getActive();
     const msgSheet = ss.getSheetByName(SHEET_MESSAGES);
     const all = msgSheet.getDataRange().getValues();
@@ -624,34 +623,34 @@ function extractEvents_(company, chatTitle, context, fresh, props, people) {
     additionalProperties: false,
   };
 
-  // OpenRouter: OpenAI-совместимый API; если основная модель недоступна, OpenRouter сам пробует запасную
-  const res = UrlFetchApp.fetch('https://openrouter.ai/api/v1/chat/completions', {
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post',
     contentType: 'application/json',
     muteHttpExceptions: true,
     headers: {
-      Authorization: 'Bearer ' + props.getProperty('OPENROUTER_API_KEY'),
-      'X-Title': 'HR log bot',
+      'x-api-key': props.getProperty('ANTHROPIC_API_KEY'),
+      'anthropic-version': '2026-10-21',
+      // если основная модель откажется отвечать, API само повторит запрос на запасной модели
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
     },
     payload: JSON.stringify({
-      models: [MODEL, MODEL_FALLBACK],
+      model: MODEL,
       max_tokens: 16000,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      response_format: { type: 'json_schema', json_schema: { name: 'hr_events', strict: true, schema: schema } },
-      provider: { require_parameters: true }, // только провайдеры, которые соблюдают json_schema
+      fallbacks: 'default',
+      system: system,
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } },
+      messages: [{ role: 'user', content: user }],
     }),
   });
 
   const code = res.getResponseCode();
   const body = res.getContentText();
-  if (code !== 200) throw new Error('OpenRouter ' + code + ': ' + body.slice(0, 300));
+  if (code !== 200) throw new Error('Claude API ' + code + ': ' + body.slice(0, 300));
   const data = JSON.parse(body);
-  if (data.error) throw new Error('OpenRouter: ' + JSON.stringify(data.error).slice(0, 300));
-  const choice = (data.choices || [])[0] || {};
-  const msg = choice.message || {};
-  if (msg.refusal) throw new Error('Claude отказался разбирать чат «' + chatTitle + '»');
-  if (choice.finish_reason === 'length') throw new Error('Ответ Claude обрезан (чат «' + chatTitle + '»)');
-  return JSON.parse(msg.content || '{}').events || [];
+  if (data.stop_reason === 'refusal') throw new Error('Claude отказался разбирать чат «' + chatTitle + '»');
+  if (data.stop_reason === 'max_tokens') throw new Error('Ответ Claude обрезан (чат «' + chatTitle + '»)');
+  const text = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  return JSON.parse(text).events || [];
 }
 
 // ---------- утренняя сводка ----------
